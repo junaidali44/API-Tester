@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevLink API - End-to-End Functional Test Panel</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: monospace; background: #121212; color: #00ff00; padding: 20px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .card { border: 1px solid #00ff00; padding: 15px; margin-bottom: 15px; background: #1a1a1a; }
+        input, textarea, select, button { background: #000; color: #00ff00; border: 1px solid #00ff00; padding: 8px; margin: 5px 0; width: 100%; box-sizing: border-box; font-family: monospace; }
+        textarea { min-height: 60px; resize: vertical; }
+        button { cursor: pointer; font-weight: bold; background: #003300; }
+        button:hover { background: #005500; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; background: #1a1a1a; }
+        .console { background: #000; border: 1px solid #00ff00; padding: 15px; height: 500px; overflow-y: auto; white-space: pre-wrap; font-size: 12px; }
+        .status-badge { display: inline-block; padding: 3px 8px; font-weight: bold; margin-bottom: 10px; }
+        .locked { border-color: #ff0055; color: #ff0055; }
+        .locked button { border-color: #ff0055; color: #ff0055; background: #330011; }
+        .locked button:hover { background: #55001a; }
+        .error-text { color: #ff0055; }
+        .success-text { color: #00ff00; }
+        .warning-text { color: #ffaa00; }
+        .btn-group { display: flex; gap: 10px; }
+        .btn-group button { flex: 1; }
+        hr { border-color: #00ff00; margin: 15px 0; }
+        .token-status { font-weight: bold; padding: 5px 10px; border-radius: 3px; display: inline-block; }
+        .token-missing { background: #330011; color: #ff0055; }
+        .token-active { background: #003300; color: #00ff00; }
+        .test-result { padding: 10px; margin-top: 10px; border-left: 3px solid #00ff00; background: #0a0a0a; }
+    </style>
+</head>
+<body>
+
+    <h1>📡 DEVLINK API - BLACK-BOX FUNCTIONAL TESTING SUITE</h1>
+    <p style="color: #888;">Base URL: <span id="baseUrlDisplay">https://localhost:7112/api/</span></p>
+    <hr>
+
+    <div class="grid">
+        <div>
+            <div class="card">
+                <h3>[1] AUTHENTICATION MODULE (Public)</h3>
+                <label>Username</label>
+                <input type="text" id="authUsername" value="dev_tester">
+                <label>Password</label>
+                <input type="password" id="authPassword" value="SecurePass123!">
+                <div class="btn-group">
+                    <button onclick="registerUser()">Register</button>
+                    <button onclick="loginUser()">Login</button>
+                </div>
+                <div style="margin-top: 10px;">
+                    <strong>Token Status:</strong> 
+                    <span id="tokenStatus" class="token-status token-missing">🔴 MISSING (UNAUTHENTICATED)</span>
+                </div>
+                <div id="authResult" class="test-result" style="display:none;"></div>
+            </div>
+
+            <div class="card">
+                <h3>[2] PUBLIC PROFILE FETCH (Public)</h3>
+                <label>Target Username Slug</label>
+                <input type="text" id="fetchTarget" value="dev_tester">
+                <button onclick="fetchPublicProfile()">Fetch Profile (GET api/profiles/{username})</button>
+                <div id="profileResult" class="test-result" style="display:none;"></div>
+            </div>
+
+            <div class="card locked" id="profileCard">
+                <h3>[3] PROFILE MANAGEMENT (🔒 Authorized)</h3>
+                <label>Full Name</label>
+                <input type="text" id="profileName" value="Alex Lead Developer">
+                <label>Bio</label>
+                <textarea id="profileBio">Building full-stack apps with .NET and Angular.</textarea>
+                <label>Avatar Image URL</label>
+                <input type="text" id="profileUrl" value="https://placehold.co/150">
+                <button onclick="updateProfile()">Update Profile (PUT api/profiles/{username})</button>
+                <div id="updateResult" class="test-result" style="display:none;"></div>
+            </div>
+
+            <div class="card locked" id="linksCard">
+                <h3>[4] LINK MANAGER (🔒 Authorized)</h3>
+                <label>Profile ID (auto-filled from fetch)</label>
+                <input type="number" id="linkProfileId" placeholder="e.g. 1">
+                <label>Platform</label>
+                <select id="linkPlatform">
+                    <option value="GitHub">GitHub</option>
+                    <option value="LinkedIn">LinkedIn</option>
+                    <option value="Portfolio">Portfolio</option>
+                    <option value="Twitter">Twitter</option>
+                </select>
+                <label>URL</label>
+                <input type="text" id="linkUrl" value="https://github.com/example">
+                <button onclick="addLink()">Add Link (POST api/links)</button>
+                <hr>
+                <label>Link ID to Delete</label>
+                <input type="number" id="deleteLinkId" placeholder="e.g. 5">
+                <button onclick="deleteLink()">Delete Link (DELETE api/links/{id})</button>
+                <div id="linkResult" class="test-result" style="display:none;"></div>
+            </div>
+        </div>
+
+        <div>
+            <h3>📋 REQUEST LOG</h3>
+            <div class="console" id="consoleLog">🚀 System Ready. Start by registering or logging in...</div>
+            <div style="margin-top: 10px; display: flex; gap: 10px;">
+                <button onclick="clearLogs()" style="flex:1;">Clear Log</button>
+                <button onclick="exportLogs()" style="flex:1;">Export Log</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // === CONFIGURATION ===
+        const BASE_API_URL = "https://localhost:7112/api/"; // Change this to match your API
+        document.getElementById("baseUrlDisplay").textContent = BASE_API_URL;
+
+        let cachedJwtToken = "";
+        let requestCounter = 0;
+
+        // === LOGGING SYSTEM ===
+        function logStream(action, status, payload, isError = false) {
+            const consoleBox = document.getElementById("consoleLog");
+            const timestamp = new Date().toLocaleTimeString();
+            const statusColor = isError ? '🔴' : (status >= 200 && status < 300 ? '🟢' : '🟡');
+            const logEntry = `
+[${timestamp}] ${statusColor} REQ-${++requestCounter}: ${action}
+STATUS: ${status}
+${payload ? 'PAYLOAD: ' + JSON.stringify(payload, null, 2) : 'No payload'}
+${'─'.repeat(50)}`;
+            consoleBox.innerText += logEntry;
+            consoleBox.scrollTop = consoleBox.scrollHeight;
+        }
+
+        function clearLogs() {
+            document.getElementById("consoleLog").innerText = "🚀 Console cleared. Ready for next transaction...";
+            requestCounter = 0;
+        }
+
+        function exportLogs() {
+            const logContent = document.getElementById("consoleLog").innerText;
+            const blob = new Blob([logContent], { type: 'text/plain' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `api-test-logs-${new Date().toISOString()}.txt`;
+            a.click();
+        }
+
+        function showResult(elementId, success, message, data = null) {
+            const el = document.getElementById(elementId);
+            el.style.display = 'block';
+            el.style.borderColor = success ? '#00ff00' : '#ff0055';
+            el.innerHTML = `
+                <strong>${success ? '✅' : '❌'} ${message}</strong>
+                ${data ? '<br><pre style="margin-top:5px;font-size:11px;">' + JSON.stringify(data, null, 2) + '</pre>' : ''}
+            `;
+            setTimeout(() => { el.style.display = 'none'; }, 10000);
+        }
+
+        // === HELPER: Safe fetch with error handling ===
+        async function safeFetch(url, options = {}) {
+            try {
+                const response = await fetch(url, options);
+                let data = null;
+                const contentType = response.headers.get('content-type');
+                if (contentType && contentType.includes('application/json')) {
+                    data = await response.json();
+                } else {
+                    data = { message: await response.text() || 'No content' };
+                }
+                return { response, data };
+            } catch (error) {
+                return { 
+                    response: { status: 'NETWORK_ERROR', ok: false }, 
+                    data: { error: error.message, stack: error.stack } 
+                };
+            }
+        }
+
+        // === [1] REGISTER ===
+        async function registerUser() {
+            const u = document.getElementById("authUsername").value.trim();
+            const p = document.getElementById("authPassword").value.trim();
+
+            if (!u || !p) {
+                showResult('authResult', false, 'Username and password are required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}auth/register`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+
+            const success = response.status >= 200 && response.status < 300;
+            logStream('POST /auth/register', response.status, data, !success);
+            showResult('authResult', success, 
+                success ? 'Registration successful!' : 'Registration failed', 
+                data
+            );
+        }
+
+        // === [1] LOGIN ===
+        async function loginUser() {
+            const u = document.getElementById("authUsername").value.trim();
+            const p = document.getElementById("authPassword").value.trim();
+
+            if (!u || !p) {
+                showResult('authResult', false, 'Username and password are required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: u, password: p })
+            });
+
+            const success = response.status >= 200 && response.status < 300;
+            logStream('POST /auth/login', response.status, data, !success);
+
+            if (success && data.token) {
+                cachedJwtToken = data.token;
+                document.getElementById("tokenStatus").className = "token-status token-active";
+                document.getElementById("tokenStatus").textContent = "🟢 ACTIVE (AUTHENTICATED)";
+                document.getElementById("profileCard").classList.remove("locked");
+                document.getElementById("linksCard").classList.remove("locked");
+                showResult('authResult', true, 'Login successful! Token cached.', { token: data.token.substring(0, 20) + '...' });
+                
+                // Auto-fetch profile after login
+                setTimeout(() => fetchPublicProfile(), 500);
+            } else {
+                showResult('authResult', false, 'Login failed', data);
+            }
+        }
+
+        // === [2] FETCH PUBLIC PROFILE ===
+        async function fetchPublicProfile() {
+            const target = document.getElementById("fetchTarget").value.trim();
+            if (!target) {
+                showResult('profileResult', false, 'Username is required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}profiles/${target}`);
+
+            const success = response.status >= 200 && response.status < 300;
+            logStream(`GET /profiles/${target}`, response.status, data, !success);
+
+            if (success && data.id) {
+                document.getElementById("linkProfileId").value = data.id;
+                showResult('profileResult', true, `Profile fetched successfully! (ID: ${data.id})`, data);
+            } else {
+                showResult('profileResult', false, 'Profile fetch failed', data);
+            }
+        }
+
+        // === [3] UPDATE PROFILE ===
+        async function updateProfile() {
+            if (!cachedJwtToken) {
+                showResult('updateResult', false, 'Please login first to get a valid token');
+                return;
+            }
+
+            const target = document.getElementById("authUsername").value.trim();
+            const fullName = document.getElementById("profileName").value.trim();
+            const bio = document.getElementById("profileBio").value.trim();
+            const url = document.getElementById("profileUrl").value.trim();
+
+            if (!target || !fullName) {
+                showResult('updateResult', false, 'Username and full name are required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}profiles/${target}`, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${cachedJwtToken}`
+                },
+                body: JSON.stringify({ fullName, bio, profilePictureUrl: url })
+            });
+
+            const success = response.status >= 200 && response.status < 300;
+            logStream(`PUT /profiles/${target}`, response.status, data || { message: 'No content' }, !success);
+
+            showResult('updateResult', success,
+                success ? 'Profile updated successfully!' : 'Profile update failed',
+                data
+            );
+        }
+
+        // === [4] ADD LINK ===
+        async function addLink() {
+            if (!cachedJwtToken) {
+                showResult('linkResult', false, 'Please login first to get a valid token');
+                return;
+            }
+
+            const profileId = parseInt(document.getElementById("linkProfileId").value);
+            const platform = document.getElementById("linkPlatform").value;
+            const url = document.getElementById("linkUrl").value.trim();
+
+            if (!profileId || !url) {
+                showResult('linkResult', false, 'Profile ID and URL are required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}links`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${cachedJwtToken}`
+                },
+                body: JSON.stringify({ 
+                    profileId, 
+                    platformName: platform, 
+                    url, 
+                    displayOrder: 1 
+                })
+            });
+
+            const success = response.status >= 200 && response.status < 300;
+            logStream('POST /links', response.status, data, !success);
+            showResult('linkResult', success,
+                success ? 'Link added successfully!' : 'Failed to add link',
+                data
+            );
+        }
+
+        // === [4] DELETE LINK ===
+        async function deleteLink() {
+            if (!cachedJwtToken) {
+                showResult('linkResult', false, 'Please login first to get a valid token');
+                return;
+            }
+
+            const linkId = document.getElementById("deleteLinkId").value;
+            if (!linkId) {
+                showResult('linkResult', false, 'Link ID is required');
+                return;
+            }
+
+            const { response, data } = await safeFetch(`${BASE_API_URL}links/${linkId}`, {
+                method: 'DELETE',
+                headers: {
+                    'Authorization': `Bearer ${cachedJwtToken}`
+                }
+            });
+
+            const success = response.status === 204 || (response.status >= 200 && response.status < 300);
+            logStream(`DELETE /links/${linkId}`, response.status, data || { message: 'Deleted' }, !success);
+            showResult('linkResult', success,
+                success ? 'Link deleted successfully!' : 'Failed to delete link',
+                data
+            );
+        }
+
+        // === KEYBOARD SHORTCUTS ===
+        document.addEventListener('keydown', (e) => {
+            if (e.ctrlKey && e.key === 'Enter') {
+                loginUser();
+            }
+            if (e.key === 'F12') {
+                e.preventDefault();
+                clearLogs();
+            }
+        });
+
+        // === AUTO TEST ON LOAD (Optional) ===
+        console.log('🚀 DevLink API Test Panel Ready');
+        console.log(`📍 API Base URL: ${BASE_API_URL}`);
+        console.log('💡 Tip: Register → Login → Fetch Profile → Test Links');
+    </script>
+</body>
+</html>
